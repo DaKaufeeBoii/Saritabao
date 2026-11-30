@@ -10,7 +10,8 @@ import { LocalKiranaEngine } from './localEngine';
 
 const logoImg = './logo.png';
 const localEngine = new LocalKiranaEngine();
-const API_BASE = window.location.port === '5173' ? 'http://localhost:8000' : (window.location.protocol.startsWith('http') && window.location.hostname !== 'localhost' && !window.location.port ? '' : '');
+const IS_STATIC_HOST = typeof window !== 'undefined' && window.location.hostname.includes('github.io');
+const API_BASE = window.location.port === '5173' ? 'http://localhost:8000' : (IS_STATIC_HOST ? null : '');
 
 
 export default function App() {
@@ -79,17 +80,25 @@ export default function App() {
   };
 
   const fetchData = async () => {
+    if (!API_BASE) {
+      // Instant local load on GitHub Pages / Static hosting
+      const snap = localEngine.getSnapshot();
+      setTransactions(snap.transactions);
+      setInventory(snap.inventory);
+      setCustomers(snap.customers);
+      return;
+    }
+
     try {
       const [txRes, invRes, custRes] = await Promise.all([
-        fetch(`${API_BASE}/api/transactions`).then(r => r.json()),
-        fetch(`${API_BASE}/api/inventory`).then(r => r.json()),
-        fetch(`${API_BASE}/api/customers`).then(r => r.json())
+        fetch(`${API_BASE}/api/transactions`).then(r => r.ok ? r.json() : null),
+        fetch(`${API_BASE}/api/inventory`).then(r => r.ok ? r.json() : null),
+        fetch(`${API_BASE}/api/customers`).then(r => r.ok ? r.json() : null)
       ]);
       if (txRes && txRes.transactions) setTransactions(txRes.transactions);
       if (invRes && invRes.inventory) setInventory(invRes.inventory);
       if (custRes && custRes.customers) setCustomers(custRes.customers);
     } catch (e) {
-      console.warn("Backend not available, using client offline storage engine", e);
       const snap = localEngine.getSnapshot();
       setTransactions(snap.transactions);
       setInventory(snap.inventory);
@@ -277,6 +286,22 @@ export default function App() {
     setIsProcessing(true);
     setSystemMessage("Running command...");
 
+    if (!API_BASE) {
+      // Execute directly on client local NLP engine on GitHub Pages (instant zero-latency)
+      const res = localEngine.processCommand(text);
+      setSttProvider(res.provider || "Client Voice Engine");
+      setSystemMessage(res.message);
+      if (res.soundbox_text) {
+        speakSoundbox(res.soundbox_text);
+      }
+      const snap = localEngine.getSnapshot();
+      setTransactions(snap.transactions);
+      setInventory(snap.inventory);
+      setCustomers(snap.customers);
+      setIsProcessing(false);
+      return;
+    }
+
     try {
       const response = await fetch(`${API_BASE}/api/text-command`, {
         method: 'POST',
@@ -295,7 +320,6 @@ export default function App() {
         setSystemMessage(`❌ ${data.message || 'Error processing speech'}`);
       }
     } catch (err) {
-      console.warn("API request failed, running client local NLP engine:", err);
       const res = localEngine.processCommand(text);
       setSttProvider(res.provider || "Client Voice Engine");
       setSystemMessage(res.message);
@@ -317,6 +341,14 @@ export default function App() {
   };
 
   const sendWhatsAppReminder = async (custId) => {
+    if (!API_BASE) {
+      const res = localEngine.generateWhatsAppReminder(custId);
+      if (res && res.whatsappUrl) {
+        window.open(res.whatsappUrl, '_blank');
+      }
+      return;
+    }
+
     try {
       const res = await fetch(`${API_BASE}/api/reminders/generate-whatsapp?customer_id=${custId}`);
       const data = await res.json();
