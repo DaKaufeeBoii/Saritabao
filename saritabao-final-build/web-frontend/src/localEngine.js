@@ -130,18 +130,23 @@ export class LocalKiranaEngine {
     const t = text.toLowerCase().trim();
     const amount = parseSpokenAmount(text);
 
-    // 1. Summary
-    if (["summary", "hisaab", "hisab", "report", "aaj ka hisab", "total udhaar"].some(k => t.includes(k))) {
+    // 1. Summary & Udhaar Balance Inquiry
+    const isUdhaarInquiry = (t.includes("udhar") || t.includes("udhaar") || t.includes("baki") || t.includes("baaki")) &&
+      ["how much", "kitna", "kitni", "left", "remaining", "pending", "check", "batao", "dikhao", "total"].some(k => t.includes(k)) &&
+      !/\d/.test(t);
+
+    if (isUdhaarInquiry || ["summary", "hisaab", "hisab", "report", "aaj ka hisab", "total udhaar"].some(k => t.includes(k))) {
       const totalU = this.transactions.filter(x => x.type === 'UDHAAR').reduce((sum, x) => sum + x.amount, 0);
       const totalJ = this.transactions.filter(x => x.type === 'JAMA').reduce((sum, x) => sum + x.amount, 0);
+      const pendingTotal = this.customers.reduce((sum, c) => sum + (c.total_balance || 0), 0);
       return {
         status: 'success',
         provider: 'Client Voice Engine',
         transcription: text,
         intent: 'SUMMARY_REPORT',
-        message: `📊 Today's Summary: ₹${totalU} Udhaar Given | ₹${totalJ} Jama Received (${this.transactions.length} entries)`,
-        soundbox_text: `Aaj kul udhaar ${Math.round(totalU)} rupaye aur jama ${Math.round(totalJ)} rupaye hua.`,
-        data: { total_udhaar: totalU, total_jama: totalJ }
+        message: `📊 Total Pending Udhaar: ₹${pendingTotal} | Today: ₹${totalU} Udhaar, ₹${totalJ} Jama (${this.transactions.length} entries)`,
+        soundbox_text: `Kul baki udhaar ${Math.round(pendingTotal)} rupaye hai. Aaj ${Math.round(totalU)} rupaye udhaar aur ${Math.round(totalJ)} rupaye jama hua.`,
+        data: { total_udhaar: totalU, total_jama: totalJ, pending_total: pendingTotal }
       };
     }
 

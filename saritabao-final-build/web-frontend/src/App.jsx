@@ -640,7 +640,7 @@ export default function App() {
       </div>
 
       {/* Manual Keyboard Input Bar for Accessibility / No-Mic Environments */}
-      <div style={{ padding: '0 16px 8px' }}>
+      <div style={{ padding: '0 16px 8px', flexShrink: 0 }}>
         <form 
           onSubmit={(e) => {
             e.preventDefault();
@@ -699,7 +699,7 @@ export default function App() {
       </div>
 
       {/* Live Voice Status Card */}
-      <div style={{ padding: '0 16px' }}>
+      <div style={{ padding: '0 16px', flexShrink: 0 }}>
         <AnimatePresence>
           {lastTranscript && (
             <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} style={styles.transcriptCard}>
@@ -1058,7 +1058,7 @@ const styles = {
   appContainer: {
     width: '100%',
     maxWidth: '520px',
-    height: '100vh',
+    height: '100%',
     display: 'flex',
     flexDirection: 'column',
     backgroundColor: '#f8fafc',
@@ -1150,7 +1150,8 @@ const styles = {
 
   // App Bar
   topAppBar: {
-    height: '64px',
+    height: '58px',
+    flexShrink: 0,
     backgroundColor: '#1e3a8a',
     color: '#ffffff',
     display: 'flex',
@@ -1217,9 +1218,10 @@ const styles = {
     cursor: 'pointer'
   },
   summaryRow: {
+    flexShrink: 0,
     display: 'flex',
     gap: '12px',
-    padding: '12px 16px',
+    padding: '8px 16px',
     backgroundColor: '#f1f5f9'
   },
   summaryCard: {
@@ -1252,9 +1254,9 @@ const styles = {
     marginTop: '4px'
   },
   promptsContainer: {
-    padding: '6px 0 10px',
-    backgroundColor: '#f1f5f9',
-    borderBottom: '1px solid #e2e8f0'
+    flexShrink: 0,
+    padding: '4px 0 8px',
+    backgroundColor: '#f1f5f9'
   },
   promptsScroll: {
     display: 'flex',
@@ -1311,8 +1313,9 @@ const styles = {
   },
   mainContent: {
     flex: 1,
+    minHeight: 0,
     overflowY: 'auto',
-    padding: '14px 16px 190px',
+    padding: '12px 16px 20px',
     msOverflowStyle: 'none',
     scrollbarWidth: 'none'
   },
@@ -1463,32 +1466,30 @@ const styles = {
     borderRadius: '34px'
   },
 
-  // Floating Push-to-Talk Mic Bar
+  // Docked Push-to-Talk Mic Bar (never overlaps scrolled cards or pushes nav offscreen)
   voiceBottomBar: {
-    position: 'absolute',
-    bottom: '68px',
-    left: 0,
-    right: 0,
+    flexShrink: 0,
+    position: 'relative',
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
-    pointerEvents: 'none',
+    padding: '8px 12px 10px',
+    backgroundColor: '#f8fafc',
+    borderTop: '1px solid #e2e8f0',
     zIndex: 25
   },
   voiceHint: {
-    pointerEvents: 'auto',
-    backgroundColor: 'rgba(15, 23, 42, 0.88)',
-    backdropFilter: 'blur(8px)',
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
     color: '#f8fafc',
     fontSize: '11px',
     fontWeight: '600',
-    padding: '6px 14px',
+    padding: '5px 12px',
     borderRadius: '20px',
     marginBottom: '8px',
-    boxShadow: '0 2px 8px rgba(0,0,0,0.2)'
+    maxWidth: '100%',
+    boxShadow: '0 2px 6px rgba(0,0,0,0.12)'
   },
   micAnchor: {
-    pointerEvents: 'auto',
     position: 'relative',
     display: 'flex',
     alignItems: 'center',
@@ -1496,15 +1497,15 @@ const styles = {
   },
   micRipple: {
     position: 'absolute',
-    width: '64px',
-    height: '64px',
+    width: '56px',
+    height: '56px',
     borderRadius: '50%',
     backgroundColor: '#dc2626',
     zIndex: 0
   },
   fabMic: {
-    width: '64px',
-    height: '64px',
+    width: '56px',
+    height: '56px',
     borderRadius: '50%',
     border: 'none',
     cursor: 'pointer',
@@ -1512,12 +1513,14 @@ const styles = {
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 1,
-    boxShadow: '0 6px 20px -2px rgba(30, 64, 175, 0.5)'
+    boxShadow: '0 6px 18px -2px rgba(30, 64, 175, 0.45)'
   },
 
   // Material 3 Bottom Navigation
   bottomNav: {
-    height: '68px',
+    flexShrink: 0,
+    minHeight: '62px',
+    paddingBottom: 'env(safe-area-inset-bottom, 0px)',
     backgroundColor: '#ffffff',
     borderTop: '1px solid #e2e8f0',
     display: 'flex',
