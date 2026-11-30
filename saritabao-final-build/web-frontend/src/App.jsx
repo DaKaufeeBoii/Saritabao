@@ -7,6 +7,7 @@ import {
   RotateCcw, Sliders, CheckCircle2, X
 } from 'lucide-react';
 import { LocalKiranaEngine } from './localEngine';
+import logoImg from './logo.png';
 
 const localEngine = new LocalKiranaEngine();
 // Explicitly check for local dev server port 5173 or local container 3000
@@ -26,6 +27,7 @@ export default function App() {
   const [soundboxMuted, setSoundboxMuted] = useState(false);
   const [lastTranscript, setLastTranscript] = useState("");
   const [sttProvider, setSttProvider] = useState("Universal Audio Engine");
+  const [textInput, setTextInput] = useState("");
 
   // Bootup sequence state with persistence
   const [showBootAnimation, setShowBootAnimation] = useState(() => {
@@ -50,6 +52,8 @@ export default function App() {
   const audioChunksRef = useRef([]);
   const recognitionRef = useRef(null);
   const webSpeechResultRef = useRef("");
+  const pressTimerRef = useRef(null);
+  const isPressAndHoldRef = useRef(false);
 
   useEffect(() => {
     fetchData();
@@ -122,13 +126,12 @@ export default function App() {
   };
 
   const startRecording = async () => {
-    setSystemMessage("🔴 Recording voice... Speak now in Hindi or English");
+    setSystemMessage("🔴 Listening... Speak clearly in Hindi or English");
     setLastTranscript("");
     webSpeechResultRef.current = "";
     audioChunksRef.current = [];
     setIsRecording(true);
 
-    // Initialize or restart SpeechRecognition immediately on user press
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SpeechRecognition) {
       if (recognitionRef.current) {
@@ -141,7 +144,7 @@ export default function App() {
       recognition.lang = 'hi-IN';
 
       recognition.onstart = () => {
-        setSystemMessage("🔴 Listening... Speak clearly (release when done)");
+        setSystemMessage("🔴 Microphone live! Speak your transaction...");
       };
 
       recognition.onresult = (event) => {
@@ -162,7 +165,9 @@ export default function App() {
       recognition.onerror = (e) => {
         console.warn("Speech recognition notice:", e.error);
         if (e.error === 'not-allowed') {
-          setSystemMessage("⚠️ Microphone permission denied. Please allow mic in browser settings.");
+          setSystemMessage("⚠️ Microphone permission denied. Please allow microphone in browser URL bar.");
+        } else if (e.error === 'no-speech') {
+          setSystemMessage("⚠️ No speech heard. Please speak closer to your mic.");
         }
       };
 
@@ -173,7 +178,7 @@ export default function App() {
         console.warn("SpeechRecognition start error:", e);
       }
     } else {
-      console.warn("SpeechRecognition not available in this browser");
+      setSystemMessage("⚠️ SpeechRecognition not supported in this browser. Please use Chrome or Edge.");
     }
 
     try {
@@ -210,18 +215,17 @@ export default function App() {
       mediaRecorderRef.current = mediaRecorder;
     } catch (err) {
       console.warn("MediaRecorder permission error:", err);
-      // If SpeechRecognition is running, do not block the user
       if (!recognitionRef.current) {
-        setSystemMessage("⚠️ Microphone permission needed. Please allow mic access.");
+        setSystemMessage("⚠️ Microphone permission needed. Click the lock/tune icon in the browser address bar to allow mic.");
       }
     }
   };
 
   const stopRecording = () => {
+    if (!isRecording) return;
     setIsRecording(false);
     setSystemMessage("⚡ Processing voice command...");
 
-    // Stop media recorder to capture audio blob
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
         mediaRecorderRef.current.stop();
@@ -230,20 +234,26 @@ export default function App() {
       }
     }
 
-    // Give SpeechRecognition a small buffer (500ms) to deliver any final words before stopping
     setTimeout(() => {
       if (recognitionRef.current) {
         try { recognitionRef.current.stop(); } catch (e) {}
       }
 
-      // If MediaRecorder was not active or already finalized without text
-      if (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive') {
-        const text = (webSpeechResultRef.current || lastTranscript).trim();
-        if (text && !isProcessing) {
-          processVoiceCommand(text);
-        }
+      const text = (webSpeechResultRef.current || lastTranscript).trim();
+      if (text && !isProcessing) {
+        processVoiceCommand(text);
+      } else if (!mediaRecorderRef.current) {
+        setSystemMessage("❌ No voice detected. Please hold or click the mic button firmly while speaking.");
       }
     }, 500);
+  };
+
+  const toggleRecording = () => {
+    if (isRecording) {
+      stopRecording();
+    } else {
+      startRecording();
+    }
   };
 
   const handleRecordingComplete = async (audioBlob) => {
@@ -399,7 +409,7 @@ export default function App() {
               transition={{ duration: 0.8, ease: "easeOut" }}
               style={styles.bootLogoWrapper}
             >
-              <img src="/logo.png" alt="Saritabao Logo" style={styles.bootLogoImg} />
+              <img src={logoImg} alt="Saritabao Logo" style={styles.bootLogoImg} />
             </motion.div>
 
             {/* Glowing Brand Title */}
@@ -454,7 +464,7 @@ export default function App() {
       <header style={styles.topAppBar}>
         <div style={styles.headerLeft}>
           <div style={styles.appLogoMiniWrapper}>
-            <img src="/logo.png" alt="Logo" style={styles.appLogoMini} />
+            <img src={logoImg} alt="Logo" style={styles.appLogoMini} />
           </div>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -523,6 +533,62 @@ export default function App() {
             </button>
           ))}
         </div>
+      </div>
+
+      {/* Manual Keyboard Input Bar for Accessibility / No-Mic Environments */}
+      <div style={{ padding: '0 16px 8px' }}>
+        <form 
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (textInput.trim()) {
+              const cmd = textInput.trim();
+              setTextInput("");
+              processVoiceCommand(cmd);
+            }
+          }}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            backgroundColor: '#ffffff',
+            borderRadius: '24px',
+            padding: '4px 8px 4px 16px',
+            border: '1px solid #cbd5e1',
+            boxShadow: '0 2px 4px rgba(0,0,0,0.02)'
+          }}
+        >
+          <input 
+            type="text"
+            value={textInput}
+            onChange={(e) => setTextInput(e.target.value)}
+            placeholder="Type command (e.g. Ramesh 500 udhaar)..."
+            style={{
+              flex: 1,
+              border: 'none',
+              outline: 'none',
+              fontSize: '13px',
+              color: '#0f172a'
+            }}
+          />
+          <button
+            type="submit"
+            disabled={!textInput.trim()}
+            style={{
+              border: 'none',
+              background: textInput.trim() ? '#1e40af' : '#e2e8f0',
+              color: '#ffffff',
+              borderRadius: '50%',
+              width: '32px',
+              height: '32px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: textInput.trim() ? 'pointer' : 'default',
+              transition: 'all 0.2s'
+            }}
+          >
+            <Send size={15} color={textInput.trim() ? '#ffffff' : '#94a3b8'} />
+          </button>
+        </form>
       </div>
 
       {/* Live Voice Status Card */}
@@ -757,14 +823,14 @@ export default function App() {
 
       </main>
 
-      {/* Floating Push-to-Talk Mic Bar */}
+      {/* Floating Push-to-Talk / Tap-to-Talk Mic Bar */}
       <div style={styles.voiceBottomBar}>
         <div style={styles.voiceHint}>
           {isRecording 
-            ? "🔴 Recording audio... Speak in Hindi or English (Release to execute)"
+            ? "🔴 Recording audio... Tap or release mic to execute"
             : isProcessing 
             ? "⚡ Transcribing & executing..." 
-            : "🎙️ Hold mic to talk (\"दो हज़ार पांच सौ उधार\", \"Cheeni kitni bachi\")"
+            : "🎙️ Hold or tap mic to speak (\"Ramesh 500 udhaar\")"
           }
         </div>
 
@@ -782,10 +848,40 @@ export default function App() {
               ...styles.fabMic,
               backgroundColor: isRecording ? '#dc2626' : '#1e40af'
             }}
-            onMouseDown={startRecording}
-            onMouseUp={stopRecording}
-            onTouchStart={startRecording}
-            onTouchEnd={stopRecording}
+            onMouseDown={() => {
+              isPressAndHoldRef.current = false;
+              pressTimerRef.current = setTimeout(() => {
+                isPressAndHoldRef.current = true;
+                if (!isRecording) startRecording();
+              }, 250);
+            }}
+            onMouseUp={() => {
+              clearTimeout(pressTimerRef.current);
+              if (isPressAndHoldRef.current) {
+                stopRecording();
+                isPressAndHoldRef.current = false;
+              }
+            }}
+            onTouchStart={() => {
+              isPressAndHoldRef.current = false;
+              pressTimerRef.current = setTimeout(() => {
+                isPressAndHoldRef.current = true;
+                if (!isRecording) startRecording();
+              }, 250);
+            }}
+            onTouchEnd={() => {
+              clearTimeout(pressTimerRef.current);
+              if (isPressAndHoldRef.current) {
+                stopRecording();
+                isPressAndHoldRef.current = false;
+              }
+            }}
+            onClick={() => {
+              if (!isPressAndHoldRef.current) {
+                toggleRecording();
+              }
+            }}
+            title={isRecording ? "Click or release to stop" : "Hold or click to speak"}
           >
             {isRecording ? <MicOff size={28} color="#ffffff" /> : <Mic size={28} color="#ffffff" />}
           </motion.button>
