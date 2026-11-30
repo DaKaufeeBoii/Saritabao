@@ -7,7 +7,6 @@ import unicodedata
 import sqlite3
 import httpx
 import speech_recognition as sr
-from pydub import AudioSegment
 from typing import Optional
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -48,12 +47,6 @@ class StockUpdate(BaseModel):
 @app.get("/api/health")
 def health_check():
     return {"status": "ok", "app": "Saritabao Kirana Voice Engine", "version": "2.0"}
-
-import io
-import tempfile
-import subprocess
-import speech_recognition as sr
-from pydub import AudioSegment
 
 # Wispr Flow / Universal Audio Speech-To-Text Recognition Endpoint
 @app.post("/api/voice-upload")
