@@ -2,7 +2,7 @@
 > **Built for Scaler × Wispr Flow Hackathon ("India Runs on Voice" - Small Business Track)**  
 > **Submission Deadline:** 30 Nov 2026, 11:59 PM  
 > **🌐 Live Interactive App:** **[https://dakaufeeboii.github.io/Saritabao/](https://dakaufeeboii.github.io/Saritabao/)**  
-> **🐳 Docker Port:** `3000` (via Docker Compose)
+> **🐳 Docker Port:** `3000` (One-command run via Docker Compose)
 
 ---
 
@@ -19,56 +19,102 @@ Neighborhood Kirana stores (small retailers) across India operate in fast-paced,
 
 ---
 
-## 🚀 One-Command Start (Docker Compose)
+## 🐳 How to Run with Docker (Recommended)
 
-The entire application (React + Vite SPA frontend and FastAPI backend) is pre-configured to run on **Port 3000** with a single command:
+Saritabao is fully containerized. A multi-stage Docker build automatically compiles the React + Vite frontend and bundles it directly with the FastAPI backend, serving the entire application on **Port 3000**.
+
+### Prerequisites
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (running on Windows, macOS, or Linux)
+- [Docker Compose](https://docs.docker.com/compose/) (included by default with modern Docker installations)
+
+---
+
+### Step 1: Clone the Repository
+```bash
+git clone https://github.com/DaKaufeeBoii/Saritabao.git
+cd Saritabao
+```
+
+---
+
+### Step 2: Start the Application with One Command
+Run the following command in your terminal:
 
 ```bash
 docker compose up --build
 ```
 
-Then open your browser at:
-👉 **[http://localhost:3000](http://localhost:3000)**
+*(Or `docker-compose up --build` on older compose setups)*
 
-*Note:* No `.env` file or secret keys are needed. If `WISPR_API_KEY` or `SUPABASE_KEY` are not set, the app runs on its built-in Universal Audio Engine + Local SQLite database and displays a friendly status.
+Docker will:
+1. Build the React + Vite frontend inside a clean Node 20 environment.
+2. Set up the Python 3.11 environment with `ffmpeg` audio processing tools and dependencies.
+3. Bundle the static web app directly into FastAPI.
+4. Launch the server on port **`3000`**.
 
 ---
 
-## 💻 Local Development Setup (Without Docker)
+### Step 3: Open in Browser
+Open Google Chrome or Microsoft Edge and navigate to:
+👉 **[http://localhost:3000](http://localhost:3000)**
 
-### Option A: Unified Local Run (Port 3000)
-1. Build the frontend:
-   ```bash
-   cd saritabao-final-build/web-frontend
-   npm install
-   npm run build
-   cd ../..
-   ```
-2. Start the FastAPI backend (serves both API and the built frontend SPA):
-   ```bash
-   cd saritabao-final-build/backend
-   pip install -r requirements.txt
-   uvicorn main:app --port 3000
-   ```
-3. Open **http://localhost:3000** in your browser.
+You will see the complete Saritabao dashboard with the central microphone button, transaction ledger, inventory list, customer balances, and prompt chips.
 
-### Option B: Hot-Reloading Development Mode
-1. **Backend**:
-   ```bash
-   cd saritabao-final-build/backend
-   uvicorn main:app --reload --port 8000
-   ```
-2. **Frontend**:
-   ```bash
-   cd saritabao-final-build/web-frontend
-   npm run dev
-   ```
-3. Open **http://localhost:5173** in Google Chrome or Edge.
+---
+
+### 🔑 Secret Keys & Environment Variables (Zero Setup Needed)
+- **Zero Keys Required:** The container runs **out of the box without any `.env` file or API keys**. If keys are omitted, Saritabao runs on its built-in Universal Speech Engine + Local SQLite database and displays a friendly "Key not set" status.
+- **Optional API Keys:** If you wish to enable the cloud Wispr Flow or Supabase integrations, copy `.env.example` to `.env`:
+  ```bash
+  cp .env.example .env
+  ```
+  Fill in your keys:
+  ```env
+  WISPR_API_KEY=your_wispr_api_key
+  SUPABASE_URL=your_supabase_url
+  SUPABASE_KEY=your_supabase_key
+  ```
+  Then re-run `docker compose up --build`.
+
+---
+
+### Stopping the Container
+To stop the app:
+```bash
+docker compose down
+```
+
+---
+
+## 💻 Running Locally Without Docker (Alternative)
+
+If you prefer to run directly on your host machine:
+
+### 1. Backend (FastAPI)
+```bash
+cd saritabao-final-build/backend
+python -m venv .venv
+# On Windows:
+.venv\Scripts\activate
+# On Linux/macOS:
+# source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn main:app --reload --port 8000
+```
+
+### 2. Frontend (React + Vite)
+In a separate terminal:
+```bash
+cd saritabao-final-build/web-frontend
+npm install
+npm run dev
+```
+Open **[http://localhost:5173](http://localhost:5173)** in Google Chrome or Edge.
 
 ---
 
 ## 🗣️ Sample Voice Prompts to Try
-Hold the central blue microphone button (or click any of the prompt chips):
+Hold the central blue microphone button (or click any of the quick prompt chips):
 1. **Record Udhaar (Credit)**: `"Ramesh bhai ne 500 ka udhaar liya"`
 2. **Record Payment (Jama)**: `"Suresh ne 200 rupaye jama kiye"`
 3. **Check Stock**: `"Cheeni kitni bachi hai?"`
@@ -93,3 +139,4 @@ Hold the central blue microphone button (or click any of the prompt chips):
 2. **Pitch Deck**: `Saritabao_Pitch_Deck.pdf` (covering Problem/Solution, Audience & TAM/SAM, Architecture/Dependencies, and GTM Launch Plan).
 3. **Demo Video Script**: `DEMO_VIDEO_SCRIPT.md` (3-minute step-by-step walkthrough script for YouTube).
 4. **Environment Template**: `.env.example` with clear placeholder values.
+5. **Docker Setup**: `Dockerfile` + `docker-compose.yml` for 1-command startup on port 3000.
