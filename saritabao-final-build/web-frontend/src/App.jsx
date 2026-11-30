@@ -34,6 +34,7 @@ export default function App() {
     return localStorage.getItem('saritabao_boot_enabled') !== 'false';
   });
   const [bootStep, setBootStep] = useState(0);
+  const [manualText, setManualText] = useState("");
 
   const samplePrompts = [
     { label: "Udhaar", text: "Ramesh bhai ne 500 ka udhaar liya" },
@@ -135,41 +136,42 @@ export default function App() {
     audioChunksRef.current = [];
     setIsRecording(true);
 
-    // Initialize Web Speech API
+    // Initialize Web Speech API with fallback languages
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SpeechRecognition) {
       try {
         const recognition = new SpeechRecognition();
         recognition.continuous = true;
         recognition.interimResults = true;
+        // en-IN allows Hinglish/English numbers like 'Ramesh 500 udhaar'
         recognition.lang = 'hi-IN';
 
         recognition.onstart = () => {
-          setSystemMessage("🎤 Microphone active! Listening to your voice...");
+          setSystemMessage("🎤 Microphone active! Speak your command (e.g. Ramesh 500 udhaar)...");
         };
 
         recognition.onresult = (event) => {
-          let interimTranscript = '';
+          let interim = '';
           for (let i = event.resultIndex; i < event.results.length; ++i) {
-            const transcriptPiece = event.results[i][0].transcript;
+            const piece = event.results[i][0].transcript;
             if (event.results[i].isFinal) {
-              webSpeechResultRef.current += transcriptPiece + ' ';
+              webSpeechResultRef.current += piece + ' ';
             } else {
-              interimTranscript += transcriptPiece;
+              interim += piece;
             }
           }
-          const fullText = (webSpeechResultRef.current + interimTranscript).trim();
-          if (fullText) {
-            setLastTranscript(fullText);
+          const full = (webSpeechResultRef.current + interim).trim();
+          if (full) {
+            setLastTranscript(full);
           }
         };
 
         recognition.onerror = (err) => {
           console.warn("Speech recognition error:", err.error);
           if (err.error === 'not-allowed') {
-            setSystemMessage("⚠️ Microphone permission denied. Please allow mic in browser address bar.");
-          } else if (err.error === 'no-speech') {
-            // no-speech is normal during pauses, don't crash
+            setSystemMessage("⚠️ Mic permission blocked! Click the camera/mic lock icon in your browser URL bar to allow microphone.");
+          } else if (err.error === 'network') {
+            setSystemMessage("⚠️ Browser speech service network issue. You can also type commands directly below!");
           }
         };
 
@@ -179,7 +181,7 @@ export default function App() {
         console.warn("SpeechRecognition init exception:", e);
       }
     } else {
-      setSystemMessage("⚠️ Web Speech API not supported in this browser. Please try in Google Chrome or Edge.");
+      setSystemMessage("⚠️ Web Speech API not supported in this browser. Please use Chrome/Edge or type directly below.");
     }
   };
 
@@ -680,9 +682,65 @@ export default function App() {
             ? "🔴 Listening... Speak clearly, then tap mic to stop & execute"
             : isProcessing 
             ? "⚡ Transcribing & executing..." 
-            : "🎙️ Tap mic to speak (\"Ramesh 500 udhaar\", \"Cheeni kitni bachi\")"
+            : "🎙️ Tap mic to speak or enter prompt below:"
           }
         </div>
+
+        {/* Quick Text Input Fallback Bar */}
+        <form 
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (manualText.trim()) {
+              setLastTranscript(manualText.trim());
+              processVoiceCommand(manualText.trim());
+              setManualText("");
+            }
+          }}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            width: '100%',
+            maxWidth: '420px',
+            backgroundColor: '#ffffff',
+            borderRadius: '24px',
+            boxShadow: '0 4px 15px rgba(0,0,0,0.08)',
+            border: '1px solid #e2e8f0',
+            padding: '4px 8px 4px 16px',
+            marginBottom: '8px'
+          }}
+        >
+          <input
+            type="text"
+            value={manualText}
+            onChange={(e) => setManualText(e.target.value)}
+            placeholder="Type: 'Ramesh 500 udhaar' or 'Add 10kg atta'..."
+            style={{
+              flex: 1,
+              border: 'none',
+              outline: 'none',
+              fontSize: '13px',
+              backgroundColor: 'transparent',
+              color: '#0f172a'
+            }}
+          />
+          <button
+            type="submit"
+            style={{
+              background: '#1e40af',
+              border: 'none',
+              color: '#ffffff',
+              borderRadius: '50%',
+              width: '32px',
+              height: '32px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer'
+            }}
+          >
+            <Send size={15} />
+          </button>
+        </form>
 
         <div style={styles.micAnchor}>
           {isRecording && (
