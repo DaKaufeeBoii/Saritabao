@@ -6,8 +6,11 @@ import {
   Search, ShieldAlert, Sparkles, ChevronRight, Store, Radio, Settings,
   RotateCcw, Sliders, CheckCircle2, X
 } from 'lucide-react';
+import { LocalKiranaEngine } from './localEngine';
 
-const API_BASE = window.location.port === '5173' ? 'http://localhost:8000' : '';
+const localEngine = new LocalKiranaEngine();
+const API_BASE = window.location.port === '5173' ? 'http://localhost:8000' : (window.location.protocol.startsWith('http') && window.location.hostname !== 'localhost' && !window.location.port ? '' : '');
+
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('ledger'); // 'ledger', 'inventory', 'customers', 'settings'
@@ -81,11 +84,15 @@ export default function App() {
         fetch(`${API_BASE}/api/inventory`).then(r => r.json()),
         fetch(`${API_BASE}/api/customers`).then(r => r.json())
       ]);
-      if (txRes.transactions) setTransactions(txRes.transactions);
-      if (invRes.inventory) setInventory(invRes.inventory);
-      if (custRes.customers) setCustomers(custRes.customers);
+      if (txRes && txRes.transactions) setTransactions(txRes.transactions);
+      if (invRes && invRes.inventory) setInventory(invRes.inventory);
+      if (custRes && custRes.customers) setCustomers(custRes.customers);
     } catch (e) {
-      console.error("Backend fetch error", e);
+      console.warn("Backend not available, using client offline storage engine", e);
+      const snap = localEngine.getSnapshot();
+      setTransactions(snap.transactions);
+      setInventory(snap.inventory);
+      setCustomers(snap.customers);
     }
   };
 
@@ -263,7 +270,17 @@ export default function App() {
         setSystemMessage(`❌ ${data.message || 'Error processing speech'}`);
       }
     } catch (err) {
-      setSystemMessage("❌ Server connection lost.");
+      console.warn("API request failed, running client local NLP engine:", err);
+      const res = localEngine.processCommand(text);
+      setSttProvider(res.provider || "Client Voice Engine");
+      setSystemMessage(res.message);
+      if (res.soundbox_text) {
+        speakSoundbox(res.soundbox_text);
+      }
+      const snap = localEngine.getSnapshot();
+      setTransactions(snap.transactions);
+      setInventory(snap.inventory);
+      setCustomers(snap.customers);
     } finally {
       setIsProcessing(false);
     }
@@ -278,11 +295,16 @@ export default function App() {
     try {
       const res = await fetch(`${API_BASE}/api/reminders/generate-whatsapp?customer_id=${custId}`);
       const data = await res.json();
-      if (data.whatsapp_url) {
+      if (data && data.whatsapp_url) {
         window.open(data.whatsapp_url, '_blank');
+        return;
       }
     } catch (e) {
-      alert("Error generating reminder link");
+      console.warn("Backend whatsapp endpoint unavailable, generating via client:", e);
+    }
+    const res = localEngine.generateWhatsAppReminder(custId);
+    if (res && res.whatsappUrl) {
+      window.open(res.whatsappUrl, '_blank');
     }
   };
 
