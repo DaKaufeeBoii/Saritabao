@@ -107,28 +107,7 @@ export default function App() {
   };
 
   const initWebSpeechFallback = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRecognition) {
-      const recognition = new SpeechRecognition();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = 'hi-IN';
-
-      recognition.onresult = (event) => {
-        let interimTranscript = '';
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          if (event.results[i].isFinal) {
-            webSpeechResultRef.current += event.results[i][0].transcript + ' ';
-          } else {
-            interimTranscript += event.results[i][0].transcript;
-          }
-        }
-        setLastTranscript(webSpeechResultRef.current + interimTranscript);
-      };
-
-      recognition.onerror = () => {};
-      recognitionRef.current = recognition;
-    }
+    // Recognition instance is now created dynamically on user gesture inside startRecording()
   };
 
   const speakSoundbox = (text) => {
@@ -150,20 +129,55 @@ export default function App() {
   };
 
   const startRecording = async () => {
-    setSystemMessage("🔴 Recording voice... Speak in Hindi or English");
+    setSystemMessage("🔴 Listening... Speak now in Hindi or Hinglish");
     setLastTranscript("");
     webSpeechResultRef.current = "";
     audioChunksRef.current = [];
     setIsRecording(true);
 
-    if (recognitionRef.current) {
-      try { 
-        recognitionRef.current.abort();
-      } catch (e) {}
-      try { 
-        recognitionRef.current.start(); 
+    // Initialize fresh SpeechRecognition directly in the user click handler (required by mobile/safari/chrome)
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRecognition) {
+      try {
+        const recognition = new SpeechRecognition();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.lang = 'hi-IN';
+
+        recognition.onstart = () => {
+          console.log("Speech recognition started");
+        };
+
+        recognition.onresult = (event) => {
+          let interimTranscript = '';
+          for (let i = event.resultIndex; i < event.results.length; ++i) {
+            if (event.results[i].isFinal) {
+              webSpeechResultRef.current += event.results[i][0].transcript + ' ';
+            } else {
+              interimTranscript += event.results[i][0].transcript;
+            }
+          }
+          const currentText = (webSpeechResultRef.current + interimTranscript).trim();
+          if (currentText) {
+            setLastTranscript(currentText);
+          }
+        };
+
+        recognition.onerror = (err) => {
+          console.warn("Speech recognition notice:", err.error);
+          if (err.error === 'not-allowed') {
+            setSystemMessage("⚠️ Microphone permission denied. Please allow microphone access in your browser settings.");
+          }
+        };
+
+        recognition.onend = () => {
+          console.log("Speech recognition ended");
+        };
+
+        recognition.start();
+        recognitionRef.current = recognition;
       } catch (e) {
-        console.warn("Recognition start err:", e);
+        console.warn("Could not start SpeechRecognition:", e);
       }
     }
 
@@ -200,9 +214,8 @@ export default function App() {
       mediaRecorder.start(100);
       mediaRecorderRef.current = mediaRecorder;
     } catch (err) {
-      console.warn("MediaRecorder permission error:", err);
-      // Even if MediaRecorder has permission or codec issues, SpeechRecognition might still work!
-      if (!recognitionRef.current) {
+      console.warn("MediaRecorder permission/codec error:", err);
+      if (!SpeechRecognition) {
         setSystemMessage("⚠️ Microphone permission needed. Please allow mic access.");
       }
     }
@@ -212,7 +225,9 @@ export default function App() {
     setIsRecording(false);
 
     if (recognitionRef.current) {
-      try { recognitionRef.current.stop(); } catch (e) {}
+      try { 
+        recognitionRef.current.stop(); 
+      } catch (e) {}
     }
 
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
@@ -227,7 +242,7 @@ export default function App() {
         if (text) {
           processVoiceCommand(text);
         } else {
-          setSystemMessage("❌ No voice detected. Try clicking the prompt chips or speaking louder.");
+          setSystemMessage("❌ No voice detected. Try clicking one of the sample prompt chips above or speaking louder.");
           setIsProcessing(false);
         }
       }, 500);
@@ -239,7 +254,7 @@ export default function App() {
     setIsProcessing(true);
     setSystemMessage("Processing voice...");
 
-    // 1. If we already got clean WebSpeech text from the browser, process directly with high confidence
+    // 1. If we got speech text from browser WebSpeech, execute immediately
     if (textPreview) {
       processVoiceCommand(textPreview);
       return;
@@ -257,7 +272,7 @@ export default function App() {
         });
         const data = await response.json();
 
-        if (data.status === 'success') {
+        if (data && data.status === 'success') {
           setSttProvider(data.provider || "Wispr Flow / Speech Engine");
           setLastTranscript(data.transcription);
           setSystemMessage(data.message);
@@ -267,7 +282,7 @@ export default function App() {
           fetchData();
           setIsProcessing(false);
           return;
-        } else if (data.message) {
+        } else if (data && data.message) {
           setSystemMessage(`⚠️ ${data.message}`);
           setIsProcessing(false);
           return;
