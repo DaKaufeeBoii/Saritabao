@@ -77,6 +77,6 @@
 - **Description:**
   ```
   Submission for the Scaler × Wispr Flow Hackathon ("India Runs on Voice").
-  GitHub Repo: https://github.com/DaKaufeeBoii/wispr-flow-scaler
+  GitHub Repo: https://github.com/DaKaufeeBoii/Saritabao
   Built by: DaKaufeeBoii & Team
   ```

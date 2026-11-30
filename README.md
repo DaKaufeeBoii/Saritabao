@@ -1,7 +1,7 @@
 # 🎙️ Saritabao (सरिताबाओ) - Voice-First AI Kirana Assistant
 > **Built for Scaler × Wispr Flow Hackathon ("India Runs on Voice" - Small Business Track)**  
 > **Submission Deadline:** 30 Nov 2026, 11:59 PM  
-> **🌐 Live Interactive App:** **[https://dakaufeeboii.github.io/wispr-flow-scaler/](https://dakaufeeboii.github.io/wispr-flow-scaler/)**  
+> **🌐 Live Interactive App:** **[https://dakaufeeboii.github.io/Saritabao/](https://dakaufeeboii.github.io/Saritabao/)**  
 > **🐳 Docker Port:** `3000` (via Docker Compose)
 
 ---
