@@ -1,0 +1,15 @@
+services:
+  saritabao-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: saritabao-app
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - HOST=0.0.0.0
+      - WISPR_API_KEY=${WISPR_API_KEY:-}
+      - SUPABASE_URL=${SUPABASE_URL:-}
+      - SUPABASE_KEY=${SUPABASE_KEY:-}
+    restart: unless-stopped
