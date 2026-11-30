@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { LocalKiranaEngine } from './localEngine';
 
+const logoImg = './logo.png';
 const localEngine = new LocalKiranaEngine();
 const API_BASE = window.location.port === '5173' ? 'http://localhost:8000' : (window.location.protocol.startsWith('http') && window.location.hostname !== 'localhost' && !window.location.port ? '' : '');
 
@@ -131,6 +132,14 @@ export default function App() {
     window.speechSynthesis.speak(utterance);
   };
 
+  const toggleRecording = () => {
+    if (isRecording) {
+      stopRecording();
+    } else {
+      startRecording();
+    }
+  };
+
   const startRecording = async () => {
     setSystemMessage("🔴 Recording voice... Speak in Hindi or English");
     setLastTranscript("");
@@ -139,7 +148,14 @@ export default function App() {
     setIsRecording(true);
 
     if (recognitionRef.current) {
-      try { recognitionRef.current.start(); } catch (e) {}
+      try { 
+        recognitionRef.current.abort();
+      } catch (e) {}
+      try { 
+        recognitionRef.current.start(); 
+      } catch (e) {
+        console.warn("Recognition start err:", e);
+      }
     }
 
     try {
@@ -176,7 +192,10 @@ export default function App() {
       mediaRecorderRef.current = mediaRecorder;
     } catch (err) {
       console.warn("MediaRecorder permission error:", err);
-      setSystemMessage("⚠️ Microphone permission needed. Please allow mic access.");
+      // Even if MediaRecorder has permission or codec issues, SpeechRecognition might still work!
+      if (!recognitionRef.current) {
+        setSystemMessage("⚠️ Microphone permission needed. Please allow mic access.");
+      }
     }
   };
 
@@ -198,17 +217,27 @@ export default function App() {
         const text = (webSpeechResultRef.current || lastTranscript).trim();
         if (text) {
           processVoiceCommand(text);
+        } else {
+          setSystemMessage("❌ No voice detected. Try clicking the prompt chips or speaking louder.");
+          setIsProcessing(false);
         }
-      }, 400);
+      }, 500);
     }
   };
 
   const handleRecordingComplete = async (audioBlob) => {
     const textPreview = (webSpeechResultRef.current || lastTranscript).trim();
     setIsProcessing(true);
-    setSystemMessage("Processing voice with backend STT...");
+    setSystemMessage("Processing voice...");
 
-    if (audioBlob && audioBlob.size > 200) {
+    // 1. If we already got clean WebSpeech text from the browser, process directly with high confidence
+    if (textPreview) {
+      processVoiceCommand(textPreview);
+      return;
+    }
+
+    // 2. Otherwise try backend audio upload
+    if (audioBlob && audioBlob.size > 200 && API_BASE !== '') {
       try {
         const formData = new FormData();
         formData.append('audio', audioBlob, 'recording.webm');
@@ -239,12 +268,8 @@ export default function App() {
       }
     }
 
-    if (textPreview) {
-      processVoiceCommand(textPreview);
-    } else {
-      setSystemMessage("❌ No voice detected. Please hold the mic button firmly while speaking.");
-      setIsProcessing(false);
-    }
+    setSystemMessage("❌ No voice detected. Please hold or click the mic button firmly while speaking.");
+    setIsProcessing(false);
   };
 
   const processVoiceCommand = async (text) => {
@@ -332,7 +357,7 @@ export default function App() {
               transition={{ duration: 0.8, ease: "easeOut" }}
               style={styles.bootLogoWrapper}
             >
-              <img src="/logo.png" alt="Saritabao Logo" style={styles.bootLogoImg} />
+              <img src={logoImg} alt="Saritabao Logo" style={styles.bootLogoImg} />
             </motion.div>
 
             {/* Glowing Brand Title */}
@@ -387,7 +412,7 @@ export default function App() {
       <header style={styles.topAppBar}>
         <div style={styles.headerLeft}>
           <div style={styles.appLogoMiniWrapper}>
-            <img src="/logo.png" alt="Logo" style={styles.appLogoMini} />
+            <img src={logoImg} alt="Logo" style={styles.appLogoMini} />
           </div>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -694,10 +719,10 @@ export default function App() {
       <div style={styles.voiceBottomBar}>
         <div style={styles.voiceHint}>
           {isRecording 
-            ? "🔴 Recording audio... Speak in Hindi or English (Release to execute)"
+            ? "🔴 Listening... Speak clearly, then tap mic to stop & execute"
             : isProcessing 
             ? "⚡ Transcribing & executing..." 
-            : "🎙️ Hold mic to talk (\"दो हज़ार पांच सौ उधार\", \"Cheeni kitni bachi\")"
+            : "🎙️ Tap mic to speak (\"Ramesh 500 udhaar\", \"Cheeni kitni bachi\")"
           }
         </div>
 
@@ -715,10 +740,8 @@ export default function App() {
               ...styles.fabMic,
               backgroundColor: isRecording ? '#dc2626' : '#1e40af'
             }}
-            onMouseDown={startRecording}
-            onMouseUp={stopRecording}
-            onTouchStart={startRecording}
-            onTouchEnd={stopRecording}
+            onClick={toggleRecording}
+            title={isRecording ? "Click to stop recording" : "Click to speak"}
           >
             {isRecording ? <MicOff size={28} color="#ffffff" /> : <Mic size={28} color="#ffffff" />}
           </motion.button>
