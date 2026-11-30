@@ -28,6 +28,7 @@ export default function App() {
   const [lastTranscript, setLastTranscript] = useState("");
   const [sttProvider, setSttProvider] = useState("Universal Audio Engine");
   const [textInput, setTextInput] = useState("");
+  const [speechLang, setSpeechLang] = useState("hi-IN");
 
   // Bootup sequence state with persistence
   const [showBootAnimation, setShowBootAnimation] = useState(() => {
@@ -47,13 +48,17 @@ export default function App() {
     { label: "Hisaab", text: "Aaj ka hisaab dikhao" }
   ];
 
-  // MediaRecorder + WebSpeech dual capture
+  // MediaRecorder + WebSpeech capture refs
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const recognitionRef = useRef(null);
   const webSpeechResultRef = useRef("");
-  const pressTimerRef = useRef(null);
-  const isPressAndHoldRef = useRef(false);
+  const isRecordingRef = useRef(false);
+  const speechErrorRef = useRef(null);
+  const speechHeardRef = useRef(false);
+  const finalizedSessionRef = useRef(false);
+  const pressStartTimeRef = useRef(0);
+  const stopTimeoutRef = useRef(null);
 
   useEffect(() => {
     fetchData();
@@ -125,14 +130,72 @@ export default function App() {
     window.speechSynthesis.speak(utterance);
   };
 
-  const startRecording = async () => {
-    setSystemMessage("🔴 Listening... Speak clearly in Hindi or English");
-    setLastTranscript("");
-    webSpeechResultRef.current = "";
-    audioChunksRef.current = [];
-    setIsRecording(true);
+  const formatSpeechError = (errCode) => {
+    switch (errCode) {
+      case 'not-allowed':
+      case 'service-not-allowed':
+        return "⚠️ Microphone permission denied or blocked. Click the lock/mic icon in your browser URL bar → Allow Microphone.";
+      case 'network':
+        return "⚠️ Browser Web Speech failed ('network' error): Chrome's cloud speech server is unreachable in this browser/network (often blocked in Brave/Edge/Chromium or VPN). Try Google Chrome, run locally via Docker, or type below.";
+      case 'audio-capture':
+        return "⚠️ No microphone audio detected ('audio-capture'). Check your Windows microphone privacy settings and default input device.";
+      case 'language-not-supported':
+        return `⚠️ Language '${speechLang}' is not supported by your browser's speech engine. Try tapping the language pill to switch hi-IN ⇄ en-IN.`;
+      case 'no-speech':
+        return "❌ Mic listened, but heard no speech. Check that your mic isn't muted or switch hi-IN ⇄ en-IN.";
+      default:
+        return `⚠️ Speech recognition error (${errCode}). Check mic permissions or type below.`;
+    }
+  };
+
+  const finalizeSpeechCapture = () => {
+    if (finalizedSessionRef.current) return;
+    finalizedSessionRef.current = true;
+    clearTimeout(stopTimeoutRef.current);
+
+    isRecordingRef.current = false;
+    setIsRecording(false);
+
+    const text = webSpeechResultRef.current.trim();
+    if (text) {
+      processVoiceCommand(text);
+      return;
+    }
+
+    setIsProcessing(false);
+    if (speechErrorRef.current) {
+      setSystemMessage(formatSpeechError(speechErrorRef.current));
+    } else if (!speechHeardRef.current) {
+      setSystemMessage("❌ Mic opened, but no voice audio reached the browser. Check your active mic input in browser/Windows settings (or switch hi-IN ⇄ en-IN).");
+    } else {
+      setSystemMessage("❌ Voice detected, but speech engine returned no words. Speak a full phrase clearly or switch hi-IN ⇄ en-IN.");
+    }
+  };
+
+  const startRecording = () => {
+    if (isRecordingRef.current) return;
 
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    // Reset session state synchronously
+    clearTimeout(stopTimeoutRef.current);
+    webSpeechResultRef.current = "";
+    speechErrorRef.current = null;
+    speechHeardRef.current = false;
+    finalizedSessionRef.current = false;
+    audioChunksRef.current = [];
+    setLastTranscript("");
+    setIsProcessing(false);
+
+    if (API_BASE === null && !SpeechRecognition) {
+      setSystemMessage("⚠️ Browser SpeechRecognition is not supported here (try Google Chrome or Edge, or type your command above).");
+      return;
+    }
+
+    isRecordingRef.current = true;
+    setIsRecording(true);
+    setSystemMessage(`🔴 Starting mic (${speechLang})...`);
+
     if (SpeechRecognition) {
       if (recognitionRef.current) {
         try { recognitionRef.current.abort(); } catch (e) {}
@@ -141,118 +204,168 @@ export default function App() {
       const recognition = new SpeechRecognition();
       recognition.continuous = true;
       recognition.interimResults = true;
-      recognition.lang = 'hi-IN';
+      recognition.maxAlternatives = 1;
+      recognition.lang = speechLang;
 
       recognition.onstart = () => {
-        setSystemMessage("🔴 Microphone live! Speak your transaction...");
+        if (isRecordingRef.current) {
+          setSystemMessage(`🔴 Mic open (${speechLang})... Speak now`);
+        }
+      };
+
+      recognition.onaudiostart = () => {
+        if (isRecordingRef.current) {
+          setSystemMessage(`🎤 Listening (${speechLang})... Speak clearly`);
+        }
+      };
+
+      recognition.onspeechstart = () => {
+        speechHeardRef.current = true;
+        if (isRecordingRef.current) {
+          setSystemMessage("🗣️ Hearing voice... keep speaking");
+        }
       };
 
       recognition.onresult = (event) => {
-        let interim = '';
+        speechHeardRef.current = true;
         let finalized = '';
+        let interim = '';
         for (let i = 0; i < event.results.length; ++i) {
+          const chunk = event.results[i][0]?.transcript || '';
           if (event.results[i].isFinal) {
-            finalized += event.results[i][0].transcript + ' ';
+            finalized += chunk + ' ';
           } else {
-            interim += event.results[i][0].transcript;
+            interim += chunk;
           }
         }
         const text = (finalized + interim).trim();
-        webSpeechResultRef.current = text;
-        setLastTranscript(text);
+        if (text) {
+          webSpeechResultRef.current = text;
+          setLastTranscript(text);
+        }
       };
 
       recognition.onerror = (e) => {
-        console.warn("Speech recognition notice:", e.error);
-        if (e.error === 'not-allowed') {
-          setSystemMessage("⚠️ Microphone permission denied. Please allow microphone in browser URL bar.");
-        } else if (e.error === 'no-speech') {
-          setSystemMessage("⚠️ No speech heard. Please speak closer to your mic.");
+        console.warn("SpeechRecognition error:", e.error);
+        if (e.error !== 'aborted') {
+          speechErrorRef.current = e.error;
+        }
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'network' || e.error === 'audio-capture') {
+          if (API_BASE === null) {
+            isRecordingRef.current = false;
+            setIsRecording(false);
+            setIsProcessing(false);
+            finalizedSessionRef.current = true;
+            setSystemMessage(formatSpeechError(e.error));
+          }
+        }
+      };
+
+      recognition.onend = () => {
+        // In static mode, onend guarantees final onresult packets have arrived
+        if (API_BASE === null) {
+          if (isRecordingRef.current && !webSpeechResultRef.current.trim() && !speechErrorRef.current) {
+            // Browser closed recognition (e.g. pause or timeout) before user released
+            finalizeSpeechCapture();
+          } else {
+            finalizeSpeechCapture();
+          }
         }
       };
 
       try {
+        // Must execute synchronously inside user gesture handler
         recognition.start();
         recognitionRef.current = recognition;
       } catch (e) {
         console.warn("SpeechRecognition start error:", e);
+        if (API_BASE === null) {
+          isRecordingRef.current = false;
+          setIsRecording(false);
+          setSystemMessage(`⚠️ Could not start microphone: ${e.message || 'unknown error'}`);
+          return;
+        }
       }
-    } else {
-      setSystemMessage("⚠️ SpeechRecognition not supported in this browser. Please use Chrome or Edge.");
     }
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ 
+    // Only capture MediaRecorder hardware stream when a live backend API is available
+    // (running getUserMedia concurrently on static sites can conflict with WebSpeech on Windows)
+    if (API_BASE !== null) {
+      navigator.mediaDevices.getUserMedia({ 
         audio: {
           channelCount: 1,
           sampleRate: 16000,
           echoCancellation: true,
           noiseSuppression: true
         } 
-      });
-
-      const options = { mimeType: 'audio/webm' };
-      let mediaRecorder;
-      try {
-        mediaRecorder = new MediaRecorder(stream, options);
-      } catch (e) {
-        mediaRecorder = new MediaRecorder(stream);
-      }
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
+      }).then((stream) => {
+        if (!isRecordingRef.current) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
         }
-      };
+        const options = { mimeType: 'audio/webm' };
+        let mediaRecorder;
+        try {
+          mediaRecorder = new MediaRecorder(stream, options);
+        } catch (e) {
+          mediaRecorder = new MediaRecorder(stream);
+        }
 
-      mediaRecorder.onstop = () => {
-        stream.getTracks().forEach(track => track.stop());
-        const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType || 'audio/webm' });
-        handleRecordingComplete(audioBlob);
-      };
+        mediaRecorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            audioChunksRef.current.push(event.data);
+          }
+        };
 
-      mediaRecorder.start(100);
-      mediaRecorderRef.current = mediaRecorder;
-    } catch (err) {
-      console.warn("MediaRecorder permission error:", err);
-      if (!recognitionRef.current) {
-        setSystemMessage("⚠️ Microphone permission needed. Click the lock/tune icon in the browser address bar to allow mic.");
-      }
+        mediaRecorder.onstop = () => {
+          stream.getTracks().forEach(track => track.stop());
+          const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType || 'audio/webm' });
+          handleRecordingComplete(audioBlob);
+        };
+
+        mediaRecorder.start(100);
+        mediaRecorderRef.current = mediaRecorder;
+      }).catch((err) => {
+        console.warn("MediaRecorder permission error:", err);
+        if (!recognitionRef.current) {
+          isRecordingRef.current = false;
+          setIsRecording(false);
+          setSystemMessage("⚠️ Microphone permission needed. Click the lock/mic icon in your browser URL bar.");
+        }
+      });
     }
   };
 
   const stopRecording = () => {
-    if (!isRecording) return;
+    if (!isRecordingRef.current) return;
+    isRecordingRef.current = false;
     setIsRecording(false);
-    setSystemMessage("⚡ Processing voice command...");
+    setIsProcessing(true);
+    setSystemMessage("⚡ Processing voice...");
 
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+    if (API_BASE !== null && mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch (e) {}
+      }
       try {
         mediaRecorderRef.current.stop();
       } catch (e) {
         console.error("Error stopping recorder", e);
+        finalizeSpeechCapture();
       }
+      return;
     }
 
-    setTimeout(() => {
-      if (recognitionRef.current) {
-        try { recognitionRef.current.stop(); } catch (e) {}
+    // Static / WebSpeech path: tell SpeechRecognition to stop & flush final results, then finalize on onend
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch (e) {
+        finalizeSpeechCapture();
       }
-
-      const text = (webSpeechResultRef.current || lastTranscript).trim();
-      if (text && !isProcessing) {
-        processVoiceCommand(text);
-      } else if (!mediaRecorderRef.current) {
-        setSystemMessage("❌ No voice detected. Please hold or click the mic button firmly while speaking.");
-      }
-    }, 500);
-  };
-
-  const toggleRecording = () => {
-    if (isRecording) {
-      stopRecording();
+      stopTimeoutRef.current = setTimeout(finalizeSpeechCapture, 1500);
     } else {
-      startRecording();
+      finalizeSpeechCapture();
     }
   };
 
@@ -260,11 +373,6 @@ export default function App() {
     setIsProcessing(true);
     setSystemMessage("Processing voice...");
 
-    // Give a brief window (400ms) to ensure WebSpeech has received final speech packets
-    await new Promise(resolve => setTimeout(resolve, 400));
-    const textPreview = (webSpeechResultRef.current || lastTranscript).trim();
-
-    // 1. If backend API is configured (e.g. running locally on port 3000 or 5173 with python)
     if (audioBlob && audioBlob.size > 200 && API_BASE !== null) {
       try {
         const formData = new FormData();
@@ -297,13 +405,9 @@ export default function App() {
       }
     }
 
-    // 2. Client-side WebSpeech processed immediately without network calls
-    if (textPreview) {
-      processVoiceCommand(textPreview);
-    } else {
-      setSystemMessage("❌ No voice detected. Please hold or click the mic button firmly while speaking.");
-      setIsProcessing(false);
-    }
+    // Wait briefly if backend failed and WebSpeech was still finalizing
+    await new Promise(resolve => setTimeout(resolve, 400));
+    finalizeSpeechCapture();
   };
 
   const processVoiceCommand = async (text) => {
@@ -557,6 +661,9 @@ export default function App() {
           }}
         >
           <input 
+            id="kirana-command-input"
+            name="command"
+            aria-label="Enter Kirana voice command"
             type="text"
             value={textInput}
             onChange={(e) => setTextInput(e.target.value)}
@@ -768,8 +875,11 @@ export default function App() {
                       <span style={styles.itemSecondary}>Show branded startup sequence on open</span>
                     </div>
                   </div>
-                  <label style={styles.switch}>
+                  <label style={styles.switch} htmlFor="boot-animation-toggle">
                     <input 
+                      id="boot-animation-toggle"
+                      name="bootAnimation"
+                      aria-label="Toggle interactive boot animation"
                       type="checkbox" 
                       checked={showBootAnimation} 
                       onChange={(e) => toggleBootAnimationSetting(e.target.checked)} 
@@ -825,13 +935,32 @@ export default function App() {
 
       {/* Floating Push-to-Talk / Tap-to-Talk Mic Bar */}
       <div style={styles.voiceBottomBar}>
-        <div style={styles.voiceHint}>
-          {isRecording 
-            ? "🔴 Recording audio... Tap or release mic to execute"
-            : isProcessing 
-            ? "⚡ Transcribing & executing..." 
-            : "🎙️ Hold or tap mic to speak (\"Ramesh 500 udhaar\")"
-          }
+        <div style={{ ...styles.voiceHint, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span>
+            {isRecording 
+              ? `🔴 Listening (${speechLang})... Release or tap mic to run`
+              : isProcessing 
+              ? "⚡ Transcribing & executing..." 
+              : "🎙️ Hold or tap mic to speak (\"Ramesh 500 udhaar\")"
+            }
+          </span>
+          <button
+            type="button"
+            onClick={() => setSpeechLang(prev => prev === 'hi-IN' ? 'en-IN' : 'hi-IN')}
+            style={{
+              backgroundColor: 'rgba(255,255,255,0.16)',
+              color: '#38bdf8',
+              border: '1px solid rgba(56,189,248,0.4)',
+              borderRadius: '10px',
+              padding: '2px 7px',
+              fontSize: '10px',
+              fontWeight: '800',
+              cursor: 'pointer'
+            }}
+            title="Switch speech language between Hindi (hi-IN) and Indian English (en-IN)"
+          >
+            {speechLang === 'hi-IN' ? 'HI / EN' : 'EN-IN'}
+          </button>
         </div>
 
         <div style={styles.micAnchor}>
@@ -843,45 +972,35 @@ export default function App() {
             />
           )}
           <motion.button
+            type="button"
             whileTap={{ scale: 0.92 }}
             style={{
               ...styles.fabMic,
-              backgroundColor: isRecording ? '#dc2626' : '#1e40af'
+              backgroundColor: isRecording ? '#dc2626' : '#1e40af',
+              touchAction: 'none'
             }}
-            onMouseDown={() => {
-              isPressAndHoldRef.current = false;
-              pressTimerRef.current = setTimeout(() => {
-                isPressAndHoldRef.current = true;
-                if (!isRecording) startRecording();
-              }, 250);
-            }}
-            onMouseUp={() => {
-              clearTimeout(pressTimerRef.current);
-              if (isPressAndHoldRef.current) {
+            onPointerDown={(e) => {
+              if (e.pointerType === 'mouse' && e.button !== 0) return;
+              if (isRecordingRef.current) {
+                pressStartTimeRef.current = 0;
                 stopRecording();
-                isPressAndHoldRef.current = false;
+                return;
               }
+              pressStartTimeRef.current = Date.now();
+              startRecording();
             }}
-            onTouchStart={() => {
-              isPressAndHoldRef.current = false;
-              pressTimerRef.current = setTimeout(() => {
-                isPressAndHoldRef.current = true;
-                if (!isRecording) startRecording();
-              }, 250);
-            }}
-            onTouchEnd={() => {
-              clearTimeout(pressTimerRef.current);
-              if (isPressAndHoldRef.current) {
+            onPointerUp={() => {
+              if (pressStartTimeRef.current === 0) return;
+              const heldMs = Date.now() - pressStartTimeRef.current;
+              pressStartTimeRef.current = 0;
+              if (heldMs >= 280 && isRecordingRef.current) {
                 stopRecording();
-                isPressAndHoldRef.current = false;
               }
             }}
-            onClick={() => {
-              if (!isPressAndHoldRef.current) {
-                toggleRecording();
-              }
+            onPointerCancel={() => {
+              pressStartTimeRef.current = 0;
             }}
-            title={isRecording ? "Click or release to stop" : "Hold or click to speak"}
+            title={isRecording ? "Release or tap to stop" : "Hold or tap to speak"}
           >
             {isRecording ? <MicOff size={28} color="#ffffff" /> : <Mic size={28} color="#ffffff" />}
           </motion.button>
@@ -1193,7 +1312,7 @@ const styles = {
   mainContent: {
     flex: 1,
     overflowY: 'auto',
-    padding: '14px 16px 160px',
+    padding: '14px 16px 190px',
     msOverflowStyle: 'none',
     scrollbarWidth: 'none'
   },
@@ -1266,6 +1385,7 @@ const styles = {
     overflow: 'hidden'
   },
   itemPrimary: {
+    display: 'block',
     fontSize: '14px',
     fontWeight: '700',
     color: '#0f172a',
@@ -1274,6 +1394,7 @@ const styles = {
     textOverflow: 'ellipsis'
   },
   itemSecondary: {
+    display: 'block',
     fontSize: '12px',
     color: '#64748b',
     marginTop: '2px'
