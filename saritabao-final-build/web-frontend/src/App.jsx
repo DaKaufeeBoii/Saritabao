@@ -108,7 +108,28 @@ export default function App() {
   };
 
   const initWebSpeechFallback = () => {
-    // Recognition instance is now created dynamically on user gesture inside startRecording()
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRecognition) {
+      const recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'hi-IN';
+
+      recognition.onresult = (event) => {
+        let interimTranscript = '';
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          if (event.results[i].isFinal) {
+            webSpeechResultRef.current += event.results[i][0].transcript + ' ';
+          } else {
+            interimTranscript += event.results[i][0].transcript;
+          }
+        }
+        setLastTranscript(webSpeechResultRef.current + interimTranscript);
+      };
+
+      recognition.onerror = () => {};
+      recognitionRef.current = recognition;
+    }
   };
 
   const speakSoundbox = (text) => {
@@ -121,96 +142,119 @@ export default function App() {
     window.speechSynthesis.speak(utterance);
   };
 
-  const toggleRecording = () => {
-    if (isRecording) {
-      stopRecording();
-    } else {
-      startRecording();
-    }
-  };
+  const startRecording = async () => {
+    setSystemMessage("🔴 Recording voice... Speak in Hindi or English");
+    setLastTranscript("");
+    webSpeechResultRef.current = "";
+    audioChunksRef.current = [];
+    setIsRecording(true);
 
-  const startRecording = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setSystemMessage("⚠️ Web Speech API not supported in this browser. Please use Google Chrome or Microsoft Edge.");
-      return;
+    if (recognitionRef.current) {
+      try { recognitionRef.current.start(); } catch (e) {}
     }
 
     try {
-      // Clean up previous instance
-      if (recognitionRef.current) {
-        try { recognitionRef.current.abort(); } catch (e) {}
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        audio: {
+          channelCount: 1,
+          sampleRate: 16000,
+          echoCancellation: true,
+          noiseSuppression: true
+        } 
+      });
+
+      const options = { mimeType: 'audio/webm' };
+      let mediaRecorder;
+      try {
+        mediaRecorder = new MediaRecorder(stream, options);
+      } catch (e) {
+        mediaRecorder = new MediaRecorder(stream);
       }
 
-      const recognition = new SpeechRecognition();
-      // Setting continuous: false is standard for reliable mobile & desktop Chrome single-command speech
-      recognition.continuous = false;
-      recognition.interimResults = true;
-      recognition.maxAlternatives = 1;
-      // 'hi-IN' supports both Hindi and Indian English Hinglish
-      recognition.lang = 'hi-IN';
-
-      webSpeechResultRef.current = "";
-      setLastTranscript("");
-      setIsRecording(true);
-      setSystemMessage("🔴 Listening... Speak now (e.g., 'Ramesh 500 udhaar')");
-
-      recognition.onstart = () => {
-        setIsRecording(true);
-        setSystemMessage("🎤 Microphone live! Speak your Kirana transaction...");
-      };
-
-      recognition.onresult = (event) => {
-        if (!event.results || event.results.length === 0) return;
-        const currentTranscript = event.results[0][0].transcript;
-        webSpeechResultRef.current = currentTranscript;
-        setLastTranscript(currentTranscript);
-      };
-
-      recognition.onspeechend = () => {
-        setSystemMessage("⚡ Speech received, processing...");
-        try { recognition.stop(); } catch (e) {}
-      };
-
-      recognition.onend = () => {
-        setIsRecording(false);
-        const finalText = (webSpeechResultRef.current || lastTranscript).trim();
-        if (finalText) {
-          processVoiceCommand(finalText);
-        } else {
-          setSystemMessage("❌ No voice heard. Please speak clearly into your mic or click a prompt chip.");
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
         }
       };
 
-      recognition.onerror = (event) => {
-        console.warn("Speech recognition error:", event.error);
-        setIsRecording(false);
-        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-          setSystemMessage("⚠️ Microphone permission denied. Click the lock/settings icon in the browser URL bar to allow microphone.");
-        } else if (event.error === 'network') {
-          setSystemMessage("⚠️ Google Speech service network error. Try switching to English or type below.");
-        } else if (event.error === 'no-speech') {
-          setSystemMessage("❌ No voice detected. Please speak closer to the mic.");
-        } else {
-          setSystemMessage(`⚠️ Speech error: ${event.error}`);
-        }
+      mediaRecorder.onstop = () => {
+        stream.getTracks().forEach(track => track.stop());
+        const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType || 'audio/webm' });
+        handleRecordingComplete(audioBlob);
       };
 
-      recognition.start();
-      recognitionRef.current = recognition;
+      mediaRecorder.start(100);
+      mediaRecorderRef.current = mediaRecorder;
     } catch (err) {
-      console.error("SpeechRecognition start error:", err);
-      setIsRecording(false);
-      setSystemMessage(`⚠️ Failed to start microphone: ${err.message || 'unknown error'}`);
+      console.warn("MediaRecorder permission error:", err);
+      setSystemMessage("⚠️ Microphone permission needed. Please allow mic access.");
     }
   };
 
   const stopRecording = () => {
     setIsRecording(false);
+
     if (recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch (e) {}
+    }
+
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
       try {
-        recognitionRef.current.stop();
-      } catch (e) {}
+        mediaRecorderRef.current.stop();
+      } catch (e) {
+        console.error("Error stopping recorder", e);
+      }
+    } else {
+      setTimeout(() => {
+        const text = (webSpeechResultRef.current || lastTranscript).trim();
+        if (text) {
+          processVoiceCommand(text);
+        }
+      }, 400);
+    }
+  };
+
+  const handleRecordingComplete = async (audioBlob) => {
+    const textPreview = (webSpeechResultRef.current || lastTranscript).trim();
+    setIsProcessing(true);
+    setSystemMessage("Processing voice...");
+
+    if (audioBlob && audioBlob.size > 200 && API_BASE) {
+      try {
+        const formData = new FormData();
+        formData.append('audio', audioBlob, 'recording.webm');
+
+        const response = await fetch(`${API_BASE}/api/voice-upload`, {
+          method: 'POST',
+          body: formData
+        });
+        const data = await response.json();
+
+        if (data.status === 'success') {
+          setSttProvider(data.provider || "Wispr Flow / Speech Engine");
+          setLastTranscript(data.transcription);
+          setSystemMessage(data.message);
+          if (data.soundbox_text) {
+            speakSoundbox(data.soundbox_text);
+          }
+          fetchData();
+          setIsProcessing(false);
+          return;
+        } else if (data.message) {
+          setSystemMessage(`⚠️ ${data.message}`);
+          setIsProcessing(false);
+          return;
+        }
+      } catch (err) {
+        console.warn("Backend audio upload failed, trying text fallback", err);
+      }
+    }
+
+    if (textPreview) {
+      processVoiceCommand(textPreview);
+    } else {
+      setSystemMessage("❌ No voice detected. Please hold the mic button firmly while speaking.");
+      setIsProcessing(false);
     }
   };
 
@@ -684,10 +728,10 @@ export default function App() {
       <div style={styles.voiceBottomBar}>
         <div style={styles.voiceHint}>
           {isRecording 
-            ? "🔴 Listening... Speak clearly, then tap mic to stop & execute"
+            ? "🔴 Recording audio... Speak in Hindi or English (Release to execute)"
             : isProcessing 
             ? "⚡ Transcribing & executing..." 
-            : "🎙️ Tap mic to speak or enter prompt below:"
+            : "🎙️ Hold mic to talk (\"दो हज़ार पांच सौ उधार\", \"Cheeni kitni bachi\")"
           }
         </div>
 
@@ -761,8 +805,11 @@ export default function App() {
               ...styles.fabMic,
               backgroundColor: isRecording ? '#dc2626' : '#1e40af'
             }}
-            onClick={toggleRecording}
-            title={isRecording ? "Click to stop recording" : "Click to speak"}
+            onMouseDown={startRecording}
+            onMouseUp={stopRecording}
+            onTouchStart={startRecording}
+            onTouchEnd={stopRecording}
+            title="Hold to speak, release to send"
           >
             {isRecording ? <MicOff size={28} color="#ffffff" /> : <Mic size={28} color="#ffffff" />}
           </motion.button>
