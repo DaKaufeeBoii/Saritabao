@@ -129,13 +129,13 @@ export default function App() {
   };
 
   const startRecording = async () => {
-    setSystemMessage("🔴 Listening... Speak now in Hindi or Hinglish");
+    setSystemMessage("🔴 Listening... Speak now in Hindi or English");
     setLastTranscript("");
     webSpeechResultRef.current = "";
     audioChunksRef.current = [];
     setIsRecording(true);
 
-    // Initialize fresh SpeechRecognition directly in the user click handler (required by mobile/safari/chrome)
+    // Initialize Web Speech API
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SpeechRecognition) {
       try {
@@ -145,155 +145,66 @@ export default function App() {
         recognition.lang = 'hi-IN';
 
         recognition.onstart = () => {
-          console.log("Speech recognition started");
+          setSystemMessage("🎤 Microphone active! Listening to your voice...");
         };
 
         recognition.onresult = (event) => {
           let interimTranscript = '';
           for (let i = event.resultIndex; i < event.results.length; ++i) {
+            const transcriptPiece = event.results[i][0].transcript;
             if (event.results[i].isFinal) {
-              webSpeechResultRef.current += event.results[i][0].transcript + ' ';
+              webSpeechResultRef.current += transcriptPiece + ' ';
             } else {
-              interimTranscript += event.results[i][0].transcript;
+              interimTranscript += transcriptPiece;
             }
           }
-          const currentText = (webSpeechResultRef.current + interimTranscript).trim();
-          if (currentText) {
-            setLastTranscript(currentText);
+          const fullText = (webSpeechResultRef.current + interimTranscript).trim();
+          if (fullText) {
+            setLastTranscript(fullText);
           }
         };
 
         recognition.onerror = (err) => {
-          console.warn("Speech recognition notice:", err.error);
+          console.warn("Speech recognition error:", err.error);
           if (err.error === 'not-allowed') {
-            setSystemMessage("⚠️ Microphone permission denied. Please allow microphone access in your browser settings.");
+            setSystemMessage("⚠️ Microphone permission denied. Please allow mic in browser address bar.");
+          } else if (err.error === 'no-speech') {
+            // no-speech is normal during pauses, don't crash
           }
-        };
-
-        recognition.onend = () => {
-          console.log("Speech recognition ended");
         };
 
         recognition.start();
         recognitionRef.current = recognition;
       } catch (e) {
-        console.warn("Could not start SpeechRecognition:", e);
+        console.warn("SpeechRecognition init exception:", e);
       }
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ 
-        audio: {
-          channelCount: 1,
-          sampleRate: 16000,
-          echoCancellation: true,
-          noiseSuppression: true
-        } 
-      });
-
-      const options = { mimeType: 'audio/webm' };
-      let mediaRecorder;
-      try {
-        mediaRecorder = new MediaRecorder(stream, options);
-      } catch (e) {
-        mediaRecorder = new MediaRecorder(stream);
-      }
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
-      };
-
-      mediaRecorder.onstop = () => {
-        stream.getTracks().forEach(track => track.stop());
-        const audioBlob = new Blob(audioChunksRef.current, { type: mediaRecorder.mimeType || 'audio/webm' });
-        handleRecordingComplete(audioBlob);
-      };
-
-      mediaRecorder.start(100);
-      mediaRecorderRef.current = mediaRecorder;
-    } catch (err) {
-      console.warn("MediaRecorder permission/codec error:", err);
-      if (!SpeechRecognition) {
-        setSystemMessage("⚠️ Microphone permission needed. Please allow mic access.");
-      }
+    } else {
+      setSystemMessage("⚠️ Web Speech API not supported in this browser. Please try in Google Chrome or Edge.");
     }
   };
 
   const stopRecording = () => {
     setIsRecording(false);
+    setIsProcessing(true);
+    setSystemMessage("⚡ Finalizing your speech...");
 
+    // Stop recognition
     if (recognitionRef.current) {
       try { 
         recognitionRef.current.stop(); 
       } catch (e) {}
     }
 
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch (e) {
-        console.error("Error stopping recorder", e);
+    // Give SpeechRecognition 350ms to deliver final onresult event
+    setTimeout(() => {
+      const text = (webSpeechResultRef.current || lastTranscript).trim();
+      if (text) {
+        processVoiceCommand(text);
+      } else {
+        setSystemMessage("❌ No voice detected. Speak louder or click any of the prompt chips above.");
+        setIsProcessing(false);
       }
-    } else {
-      setTimeout(() => {
-        const text = (webSpeechResultRef.current || lastTranscript).trim();
-        if (text) {
-          processVoiceCommand(text);
-        } else {
-          setSystemMessage("❌ No voice detected. Try clicking one of the sample prompt chips above or speaking louder.");
-          setIsProcessing(false);
-        }
-      }, 500);
-    }
-  };
-
-  const handleRecordingComplete = async (audioBlob) => {
-    const textPreview = (webSpeechResultRef.current || lastTranscript).trim();
-    setIsProcessing(true);
-    setSystemMessage("Processing voice...");
-
-    // 1. If we got speech text from browser WebSpeech, execute immediately
-    if (textPreview) {
-      processVoiceCommand(textPreview);
-      return;
-    }
-
-    // 2. Otherwise try backend audio upload if backend is configured
-    if (audioBlob && audioBlob.size > 200 && API_BASE) {
-      try {
-        const formData = new FormData();
-        formData.append('audio', audioBlob, 'recording.webm');
-
-        const response = await fetch(`${API_BASE}/api/voice-upload`, {
-          method: 'POST',
-          body: formData
-        });
-        const data = await response.json();
-
-        if (data && data.status === 'success') {
-          setSttProvider(data.provider || "Wispr Flow / Speech Engine");
-          setLastTranscript(data.transcription);
-          setSystemMessage(data.message);
-          if (data.soundbox_text) {
-            speakSoundbox(data.soundbox_text);
-          }
-          fetchData();
-          setIsProcessing(false);
-          return;
-        } else if (data && data.message) {
-          setSystemMessage(`⚠️ ${data.message}`);
-          setIsProcessing(false);
-          return;
-        }
-      } catch (err) {
-        console.warn("Backend audio upload failed", err);
-      }
-    }
-
-    setSystemMessage("❌ No voice detected. Please hold or click the mic button firmly while speaking.");
-    setIsProcessing(false);
+    }, 350);
   };
 
   const processVoiceCommand = async (text) => {
