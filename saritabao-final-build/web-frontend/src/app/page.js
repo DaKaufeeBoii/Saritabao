@@ -84,6 +84,7 @@ export default function SaritabaoPage() {
   const isRecordingRef = useRef(false);
   const pressStartTimeRef = useRef(0);
   const fileInputRef = useRef(null);
+  const voicesRef = useRef([]);
 
   useEffect(() => {
     const savedBoot = localStorage.getItem('saritabao_boot_enabled');
@@ -94,15 +95,26 @@ export default function SaritabaoPage() {
     const savedKey = localStorage.getItem('saritabao_groq_key') || '';
     setCustomGroqKey(savedKey);
 
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const loadVoices = () => {
+        voicesRef.current = window.speechSynthesis.getVoices() || [];
+      };
+      loadVoices();
+      window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
+      return () => window.speechSynthesis.removeEventListener?.('voiceschanged', loadVoices);
+    }
+  }, []);
+
+  useEffect(() => {
     fetchSnapshot();
   }, []);
 
   useEffect(() => {
     if (!isBooting) return;
-    const t1 = setTimeout(() => setBootStep(1), 500);
-    const t2 = setTimeout(() => setBootStep(2), 1100);
-    const t3 = setTimeout(() => setBootStep(3), 1700);
-    const t4 = setTimeout(() => setIsBooting(false), 2300);
+    const t1 = setTimeout(() => setBootStep(1), 750);
+    const t2 = setTimeout(() => setBootStep(2), 1650);
+    const t3 = setTimeout(() => setBootStep(3), 2550);
+    const t4 = setTimeout(() => setIsBooting(false), 3400);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
@@ -162,14 +174,62 @@ export default function SaritabaoPage() {
     }
   };
 
+  const pickHindiFemaleVoice = () => {
+    const list =
+      voicesRef.current.length > 0
+        ? voicesRef.current
+        : typeof window !== 'undefined' && 'speechSynthesis' in window
+        ? window.speechSynthesis.getVoices()
+        : [];
+    if (!list || list.length === 0) return null;
+
+    const femaleHints = ['swara', 'kalpana', 'lekha', 'google हिन्दी', 'hindi', 'female', 'heera', 'neerja', 'aditi', 'raveena', 'priya'];
+    const hiVoices = list.filter((v) => v.lang && v.lang.toLowerCase().startsWith('hi'));
+
+    for (const hint of femaleHints) {
+      const match = hiVoices.find((v) => v.name.toLowerCase().includes(hint));
+      if (match) return match;
+    }
+    if (hiVoices.length > 0) return hiVoices[0];
+
+    const enInFemale = list.find(
+      (v) =>
+        v.lang &&
+        v.lang.toLowerCase().includes('in') &&
+        femaleHints.some((h) => v.name.toLowerCase().includes(h))
+    );
+    return enInFemale || null;
+  };
+
+  const unlockSoundboxAudio = () => {
+    if (soundboxMuted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      const primer = new SpeechSynthesisUtterance('');
+      primer.volume = 0;
+      window.speechSynthesis.speak(primer);
+    } catch {}
+  };
+
   const speakSoundbox = (text) => {
     if (soundboxMuted || typeof window === 'undefined' || !('speechSynthesis' in window) || !text) return;
+    const cleanSpeech = text.replace(/[\u{1F300}-\u{1FAFF}]/gu, '').trim();
+    if (!cleanSpeech) return;
+
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'hi-IN';
-    utterance.rate = 1.0;
-    utterance.pitch = 1.05;
-    window.speechSynthesis.speak(utterance);
+    setTimeout(() => {
+      const utterance = new SpeechSynthesisUtterance(cleanSpeech);
+      const selectedVoice = pickHindiFemaleVoice();
+      if (selectedVoice) {
+        utterance.voice = selectedVoice;
+        utterance.lang = selectedVoice.lang || 'hi-IN';
+      } else {
+        utterance.lang = 'hi-IN';
+      }
+      utterance.rate = 0.98;
+      utterance.pitch = 1.08;
+      utterance.volume = 1.0;
+      window.speechSynthesis.speak(utterance);
+    }, 45);
   };
 
   const toggleBootAnimationSetting = (enabled) => {
@@ -218,6 +278,7 @@ export default function SaritabaoPage() {
     const imgToSend = imageOverride !== null ? imageOverride : attachedImage;
     if (!text && !imgToSend) return;
 
+    unlockSoundboxAudio();
     setIsProcessing(true);
     setSystemMessage(imgToSend ? '👁️ Qwen3.8-27B reading image + checking SQLite...' : '⚡ Querying SQLite via Saritabao AI...');
 
@@ -234,7 +295,7 @@ export default function SaritabaoPage() {
       if (data.provider) setSttProvider(data.provider);
       if (data.transcription) setLastTranscript(data.transcription);
       if (data.message) setSystemMessage(data.message);
-      if (data.soundbox_text) speakSoundbox(data.soundbox_text);
+      if (data.soundbox_text || data.message) speakSoundbox(data.soundbox_text || data.message);
       if (data.snapshot) applySnapshot(data.snapshot);
       if (imgToSend) setAttachedImage('');
     } catch (err) {
@@ -328,6 +389,7 @@ export default function SaritabaoPage() {
 
   const stopRecording = () => {
     if (!isRecordingRef.current) return;
+    unlockSoundboxAudio();
     isRecordingRef.current = false;
     setIsRecording(false);
     setIsProcessing(true);
@@ -409,25 +471,48 @@ export default function SaritabaoPage() {
         {isBooting && showBootAnimation && (
           <motion.div
             initial={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.4 }}
+            exit={{ opacity: 0, scale: 1.05 }}
+            transition={{ duration: 0.65, ease: 'easeInOut' }}
             style={styles.bootOverlay}
           >
             <motion.div
-              initial={{ scale: 0.6, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ duration: 0.6 }}
+              initial={{ scale: 0.5, rotate: -10, opacity: 0 }}
+              animate={{ scale: [0.5, 1.1, 1], rotate: [-10, 5, 0], opacity: 1 }}
+              transition={{ duration: 0.9, ease: 'easeOut' }}
               style={styles.bootLogoWrapper}
             >
               <img src="/logo.png" alt="Saritabao Logo" style={styles.bootLogoImg} />
             </motion.div>
-            <h1 style={styles.bootTitle}>सरिताबाओ</h1>
-            <p style={styles.bootSubtitle}>Multimodal Kirana AI • Qwen3.8 + SQLite</p>
+            <motion.h1
+              initial={{ opacity: 0, y: 15 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.4, duration: 0.6 }}
+              style={styles.bootTitle}
+            >
+              सरिताबाओ
+            </motion.h1>
+            <motion.p
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 0.6, duration: 0.5 }}
+              style={styles.bootSubtitle}
+            >
+              Multimodal Kirana AI • Qwen3.8 + SQLite
+            </motion.p>
             <div style={styles.bootStepper}>
               <motion.div
-                initial={{ width: 0 }}
-                animate={{ width: bootStep === 1 ? '35%' : bootStep === 2 ? '70%' : '100%' }}
-                transition={{ duration: 0.5 }}
+                initial={{ width: '0%' }}
+                animate={{
+                  width:
+                    bootStep === 0
+                      ? '15%'
+                      : bootStep === 1
+                      ? '40%'
+                      : bootStep === 2
+                      ? '75%'
+                      : '100%',
+                }}
+                transition={{ duration: 0.65, ease: 'easeInOut' }}
                 style={styles.bootProgressBar}
               />
             </div>
