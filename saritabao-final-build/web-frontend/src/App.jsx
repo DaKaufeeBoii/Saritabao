@@ -245,8 +245,8 @@ export default function App() {
       return;
     }
 
-    // 2. Otherwise try backend audio upload
-    if (audioBlob && audioBlob.size > 200 && API_BASE !== '') {
+    // 2. Otherwise try backend audio upload if backend is configured
+    if (audioBlob && audioBlob.size > 200 && API_BASE) {
       try {
         const formData = new FormData();
         formData.append('audio', audioBlob, 'recording.webm');
@@ -273,7 +273,7 @@ export default function App() {
           return;
         }
       } catch (err) {
-        console.warn("Backend audio upload failed, trying text fallback", err);
+        console.warn("Backend audio upload failed", err);
       }
     }
 
