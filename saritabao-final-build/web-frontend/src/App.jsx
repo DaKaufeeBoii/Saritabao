@@ -9,7 +9,10 @@ import {
 import { LocalKiranaEngine } from './localEngine';
 
 const localEngine = new LocalKiranaEngine();
-const API_BASE = window.location.port === '5173' ? 'http://localhost:8000' : (window.location.protocol.startsWith('http') && window.location.hostname !== 'localhost' && !window.location.port ? '' : '');
+// Explicitly check for local dev server port 5173 or local container 3000
+const isLocalhost = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+const API_BASE = (isLocalhost && window.location.port === '5173') ? 'http://localhost:8000' : (isLocalhost && window.location.port === '3000' ? '' : null);
+
 
 
 export default function App() {
@@ -78,11 +81,19 @@ export default function App() {
   };
 
   const fetchData = async () => {
+    if (API_BASE === null) {
+      const snap = localEngine.getSnapshot();
+      setTransactions(snap.transactions);
+      setInventory(snap.inventory);
+      setCustomers(snap.customers);
+      return;
+    }
+
     try {
       const [txRes, invRes, custRes] = await Promise.all([
-        fetch(`${API_BASE}/api/transactions`).then(r => r.json()),
-        fetch(`${API_BASE}/api/inventory`).then(r => r.json()),
-        fetch(`${API_BASE}/api/customers`).then(r => r.json())
+        fetch(`${API_BASE}/api/transactions`).then(r => r.ok ? r.json() : null),
+        fetch(`${API_BASE}/api/inventory`).then(r => r.ok ? r.json() : null),
+        fetch(`${API_BASE}/api/customers`).then(r => r.ok ? r.json() : null)
       ]);
       if (txRes && txRes.transactions) setTransactions(txRes.transactions);
       if (invRes && invRes.inventory) setInventory(invRes.inventory);
@@ -206,9 +217,10 @@ export default function App() {
   const handleRecordingComplete = async (audioBlob) => {
     const textPreview = (webSpeechResultRef.current || lastTranscript).trim();
     setIsProcessing(true);
-    setSystemMessage("Processing voice with backend STT...");
+    setSystemMessage("Processing voice...");
 
-    if (audioBlob && audioBlob.size > 200) {
+    // 1. If backend API is configured (e.g. running locally or on server with python)
+    if (audioBlob && audioBlob.size > 200 && API_BASE !== null) {
       try {
         const formData = new FormData();
         formData.append('audio', audioBlob, 'recording.webm');
@@ -217,28 +229,30 @@ export default function App() {
           method: 'POST',
           body: formData
         });
-        const data = await response.json();
-
-        if (data.status === 'success') {
-          setSttProvider(data.provider || "Wispr Flow / Speech Engine");
-          setLastTranscript(data.transcription);
-          setSystemMessage(data.message);
-          if (data.soundbox_text) {
-            speakSoundbox(data.soundbox_text);
+        if (response.ok) {
+          const data = await response.json();
+          if (data && data.status === 'success') {
+            setSttProvider(data.provider || "Wispr Flow / Speech Engine");
+            setLastTranscript(data.transcription);
+            setSystemMessage(data.message);
+            if (data.soundbox_text) {
+              speakSoundbox(data.soundbox_text);
+            }
+            fetchData();
+            setIsProcessing(false);
+            return;
+          } else if (data && data.message) {
+            setSystemMessage(`⚠️ ${data.message}`);
+            setIsProcessing(false);
+            return;
           }
-          fetchData();
-          setIsProcessing(false);
-          return;
-        } else if (data.message) {
-          setSystemMessage(`⚠️ ${data.message}`);
-          setIsProcessing(false);
-          return;
         }
       } catch (err) {
         console.warn("Backend audio upload failed, trying text fallback", err);
       }
     }
 
+    // 2. Client-side WebSpeech processed immediately without network calls
     if (textPreview) {
       processVoiceCommand(textPreview);
     } else {
@@ -252,22 +266,40 @@ export default function App() {
     setIsProcessing(true);
     setSystemMessage("Running command...");
 
+    if (API_BASE === null) {
+      const res = localEngine.processCommand(text);
+      setSttProvider(res.provider || "Client Voice Engine");
+      setSystemMessage(res.message);
+      if (res.soundbox_text) {
+        speakSoundbox(res.soundbox_text);
+      }
+      const snap = localEngine.getSnapshot();
+      setTransactions(snap.transactions);
+      setInventory(snap.inventory);
+      setCustomers(snap.customers);
+      setIsProcessing(false);
+      return;
+    }
+
     try {
       const response = await fetch(`${API_BASE}/api/text-command`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text })
       });
-      const data = await response.json();
-
-      if (data.status === 'success') {
-        setSystemMessage(data.message);
-        if (data.soundbox_text) {
-          speakSoundbox(data.soundbox_text);
+      if (response.ok) {
+        const data = await response.json();
+        if (data.status === 'success') {
+          setSystemMessage(data.message);
+          if (data.soundbox_text) {
+            speakSoundbox(data.soundbox_text);
+          }
+          fetchData();
+        } else {
+          setSystemMessage(`❌ ${data.message || 'Error processing speech'}`);
         }
-        fetchData();
       } else {
-        setSystemMessage(`❌ ${data.message || 'Error processing speech'}`);
+        throw new Error("HTTP " + response.status);
       }
     } catch (err) {
       console.warn("API request failed, running client local NLP engine:", err);
