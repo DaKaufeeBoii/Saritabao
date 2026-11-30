@@ -129,84 +129,89 @@ export default function App() {
     }
   };
 
-  const startRecording = async () => {
-    setSystemMessage("🔴 Listening... Speak now in Hindi or English");
-    setLastTranscript("");
-    webSpeechResultRef.current = "";
-    audioChunksRef.current = [];
-    setIsRecording(true);
-
-    // Initialize Web Speech API with fallback languages
+  const startRecording = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRecognition) {
-      try {
-        const recognition = new SpeechRecognition();
-        recognition.continuous = true;
-        recognition.interimResults = true;
-        // en-IN allows Hinglish/English numbers like 'Ramesh 500 udhaar'
-        recognition.lang = 'hi-IN';
+    if (!SpeechRecognition) {
+      setSystemMessage("⚠️ Web Speech API not supported in this browser. Please use Google Chrome or Microsoft Edge.");
+      return;
+    }
 
-        recognition.onstart = () => {
-          setSystemMessage("🎤 Microphone active! Speak your command (e.g. Ramesh 500 udhaar)...");
-        };
-
-        recognition.onresult = (event) => {
-          let interim = '';
-          for (let i = event.resultIndex; i < event.results.length; ++i) {
-            const piece = event.results[i][0].transcript;
-            if (event.results[i].isFinal) {
-              webSpeechResultRef.current += piece + ' ';
-            } else {
-              interim += piece;
-            }
-          }
-          const full = (webSpeechResultRef.current + interim).trim();
-          if (full) {
-            setLastTranscript(full);
-          }
-        };
-
-        recognition.onerror = (err) => {
-          console.warn("Speech recognition error:", err.error);
-          if (err.error === 'not-allowed') {
-            setSystemMessage("⚠️ Mic permission blocked! Click the camera/mic lock icon in your browser URL bar to allow microphone.");
-          } else if (err.error === 'network') {
-            setSystemMessage("⚠️ Browser speech service network issue. You can also type commands directly below!");
-          }
-        };
-
-        recognition.start();
-        recognitionRef.current = recognition;
-      } catch (e) {
-        console.warn("SpeechRecognition init exception:", e);
+    try {
+      // Clean up previous instance
+      if (recognitionRef.current) {
+        try { recognitionRef.current.abort(); } catch (e) {}
       }
-    } else {
-      setSystemMessage("⚠️ Web Speech API not supported in this browser. Please use Chrome/Edge or type directly below.");
+
+      const recognition = new SpeechRecognition();
+      // Setting continuous: false is standard for reliable mobile & desktop Chrome single-command speech
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+      // 'hi-IN' supports both Hindi and Indian English Hinglish
+      recognition.lang = 'hi-IN';
+
+      webSpeechResultRef.current = "";
+      setLastTranscript("");
+      setIsRecording(true);
+      setSystemMessage("🔴 Listening... Speak now (e.g., 'Ramesh 500 udhaar')");
+
+      recognition.onstart = () => {
+        setIsRecording(true);
+        setSystemMessage("🎤 Microphone live! Speak your Kirana transaction...");
+      };
+
+      recognition.onresult = (event) => {
+        if (!event.results || event.results.length === 0) return;
+        const currentTranscript = event.results[0][0].transcript;
+        webSpeechResultRef.current = currentTranscript;
+        setLastTranscript(currentTranscript);
+      };
+
+      recognition.onspeechend = () => {
+        setSystemMessage("⚡ Speech received, processing...");
+        try { recognition.stop(); } catch (e) {}
+      };
+
+      recognition.onend = () => {
+        setIsRecording(false);
+        const finalText = (webSpeechResultRef.current || lastTranscript).trim();
+        if (finalText) {
+          processVoiceCommand(finalText);
+        } else {
+          setSystemMessage("❌ No voice heard. Please speak clearly into your mic or click a prompt chip.");
+        }
+      };
+
+      recognition.onerror = (event) => {
+        console.warn("Speech recognition error:", event.error);
+        setIsRecording(false);
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          setSystemMessage("⚠️ Microphone permission denied. Click the lock/settings icon in the browser URL bar to allow microphone.");
+        } else if (event.error === 'network') {
+          setSystemMessage("⚠️ Google Speech service network error. Try switching to English or type below.");
+        } else if (event.error === 'no-speech') {
+          setSystemMessage("❌ No voice detected. Please speak closer to the mic.");
+        } else {
+          setSystemMessage(`⚠️ Speech error: ${event.error}`);
+        }
+      };
+
+      recognition.start();
+      recognitionRef.current = recognition;
+    } catch (err) {
+      console.error("SpeechRecognition start error:", err);
+      setIsRecording(false);
+      setSystemMessage(`⚠️ Failed to start microphone: ${err.message || 'unknown error'}`);
     }
   };
 
   const stopRecording = () => {
     setIsRecording(false);
-    setIsProcessing(true);
-    setSystemMessage("⚡ Finalizing your speech...");
-
-    // Stop recognition
     if (recognitionRef.current) {
-      try { 
-        recognitionRef.current.stop(); 
+      try {
+        recognitionRef.current.stop();
       } catch (e) {}
     }
-
-    // Give SpeechRecognition 350ms to deliver final onresult event
-    setTimeout(() => {
-      const text = (webSpeechResultRef.current || lastTranscript).trim();
-      if (text) {
-        processVoiceCommand(text);
-      } else {
-        setSystemMessage("❌ No voice detected. Speak louder or click any of the prompt chips above.");
-        setIsProcessing(false);
-      }
-    }, 350);
   };
 
   const processVoiceCommand = async (text) => {
