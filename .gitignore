@@ -1,11 +1,17 @@
 .env
+.env.local
+.env*.local
 .venv
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
 node_modules/
+.next/
 dist/
+*.db-wal
+*.db-shm
+saritabao-final-build/web-frontend/data/*.db
 saritabao-final-build.zip
 .vscode/
 .idea/

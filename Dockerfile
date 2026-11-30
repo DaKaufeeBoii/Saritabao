@@ -1,43 +1,29 @@
-# Unified Dockerfile for Saritabao (Frontend Build + FastAPI Backend)
-# Stage 1: Build the React + Vite Frontend
-FROM node:20-alpine AS frontend-builder
-WORKDIR /app/frontend
+# Unified Dockerfile for Saritabao (Next.js App Router + SQLite + Groq Multimodal AI)
+FROM node:20-alpine AS builder
+WORKDIR /app
 
 COPY saritabao-final-build/web-frontend/package*.json ./
-RUN npm install
+RUN npm ci
 
 COPY saritabao-final-build/web-frontend/ ./
 RUN npm run build
 
-# Stage 2: Python Backend with FFmpeg and audio support
-FROM python:3.11-slim
-
+FROM node:20-alpine AS runner
 WORKDIR /app
 
-# Install system dependencies: ffmpeg, build tools, libportaudio
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY saritabao-final-build/backend/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Copy backend code
-COPY saritabao-final-build/backend/ /app/backend/
-
-# Copy compiled frontend from Stage 1 into the location expected by backend
-COPY --from=frontend-builder /app/frontend/dist /app/saritabao-final-build/web-frontend/dist
-
-WORKDIR /app/backend
-
-# Default fallback environment variables (zero secrets required)
+ENV NODE_ENV=production
 ENV PORT=3000
-ENV HOST=0.0.0.0
-ENV WISPR_API_KEY=""
-ENV SUPABASE_URL=""
-ENV SUPABASE_KEY=""
+ENV HOSTNAME=0.0.0.0
+ENV GROQ_API_KEY=""
+
+COPY --from=builder /app/package*.json ./
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/.next ./.next
+COPY --from=builder /app/public ./public
+COPY --from=builder /app/next.config.mjs ./next.config.mjs
+
+RUN mkdir -p /app/data
 
 EXPOSE 3000
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "3000"]
+CMD ["npm", "run", "start"]
